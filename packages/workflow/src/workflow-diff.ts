@@ -3,6 +3,11 @@ import pick from 'lodash/pick';
 
 import type { IConnections, INode, IWorkflowBase } from '.';
 
+export type WorkflowDiffBase = Omit<
+	IWorkflowBase,
+	'id' | 'active' | 'activeVersionId' | 'isArchived' | 'name'
+> & { name: string | null };
+
 export type DiffableNode = Pick<INode, 'id' | 'parameters' | 'name'>;
 export type DiffableWorkflow<N extends DiffableNode = DiffableNode> = {
 	nodes: N[];
@@ -185,14 +190,14 @@ export const RULES = {
 	mergeAdditiveChanges,
 };
 
-type GroupedWorkflowHistory<W extends DiffableWorkflow<DiffableNode>> = {
+export type GroupedWorkflowHistory<W extends DiffableWorkflow<DiffableNode>> = {
 	workflowChangeSet: WorkflowChangeSet<W['nodes'][number]>;
 	groupedWorkflows: W[];
 	from: W;
 	to: W;
 };
 
-function compareWorkflows<W extends IWorkflowBase = IWorkflowBase>(
+function compareWorkflows<W extends WorkflowDiffBase = WorkflowDiffBase>(
 	previous: W,
 	next: W,
 ): GroupedWorkflowHistory<W> {
@@ -207,7 +212,7 @@ function compareWorkflows<W extends IWorkflowBase = IWorkflowBase>(
 }
 
 export type DiffRule<
-	W extends IWorkflowBase = IWorkflowBase,
+	W extends WorkflowDiffBase = WorkflowDiffBase,
 	N extends W['nodes'][number] = W['nodes'][number],
 > = (
 	prev: GroupedWorkflowHistory<W>,
@@ -215,9 +220,10 @@ export type DiffRule<
 	diff: WorkflowDiff<N>,
 ) => boolean;
 
-export function groupWorkflows<W extends IWorkflowBase = IWorkflowBase>(
+export function groupWorkflows<W extends WorkflowDiffBase = WorkflowDiffBase>(
 	workflows: W[],
 	rules: Array<DiffRule<W>>,
+	skipRules: Array<DiffRule<W>>,
 ): Array<GroupedWorkflowHistory<W>> {
 	if (workflows.length === 0) return [];
 	if (workflows.length === 1) {
@@ -240,12 +246,15 @@ export function groupWorkflows<W extends IWorkflowBase = IWorkflowBase>(
 	do {
 		prevDiffsLength = diffs.length;
 		const n = diffs.length;
-		for (let i = n - 1; i > 0; --i) {
+		diffLoop: for (let i = n - 1; i > 0; --i) {
 			const diff = compareWorkflowsNodes(diffs[i - 1].from.nodes, diffs[i].to.nodes);
+			for (const shouldSkip of skipRules) {
+				if (shouldSkip(diffs[i - 1], diffs[i], diff)) continue diffLoop;
+			}
 			for (const rule of rules) {
 				const shouldMerge = rule(diffs[i - 1], diffs[i], diff);
 				if (shouldMerge) {
-					const right = diffs.pop();
+					const right = diffs.splice(i, 1)[0];
 					if (!right) throw new Error('invariant broken');
 
 					// merge diffs
