@@ -6,7 +6,7 @@ import type { ChatUI } from '@n8n/design-system/types/assistant';
 import { isToolMessage, isWorkflowUpdatedMessage } from '@n8n/design-system/types/assistant';
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useSettingsStore } from '@/app/stores/settings.store';
 import { assert } from '@n8n/utils/assert';
 import { useI18n } from '@n8n/i18n';
@@ -18,8 +18,11 @@ import {
 	getAiSessions,
 	getBuilderCredits,
 	getSessionsMetadata,
+	truncateBuilderMessages,
 } from '@/features/ai/assistant/assistant.api';
+import { getWorkflowVersionsByIds } from '@n8n/rest-api-client/api/workflowHistory';
 import { generateMessageId, createBuilderPayload } from './builder.utils';
+import type { ChatRequest } from '@/features/ai/assistant/assistant.types';
 import { useBuilderTodos, type TodosTrackingPayload } from './composables/useBuilderTodos';
 import { useRootStore } from '@n8n/stores/useRootStore';
 import type { WorkflowDataUpdate } from '@n8n/rest-api-client/api/workflows';
@@ -33,6 +36,10 @@ import { getAuthTypeForNodeCredential, getMainAuthField } from '@/app/utils/node
 import { stringSizeInBytes } from '@/app/utils/typesUtils';
 import { useNDVStore } from '@/features/ndv/shared/ndv.store';
 import { dedupe } from 'n8n-workflow';
+import { useWorkflowHistoryStore } from '@/features/workflows/workflowHistory/workflowHistory.store';
+import type { IWorkflowDb } from '@/Interface';
+import { useWorkflowSaving } from '@/app/composables/useWorkflowSaving';
+import { useUIStore } from '@/app/stores/ui.store';
 
 const INFINITE_CREDITS = -1;
 export const ENABLED_VIEWS = BUILDER_ENABLED_VIEWS;
@@ -43,11 +50,15 @@ export const ENABLED_VIEWS = BUILDER_ENABLED_VIEWS;
 export type WorkflowBuilderJourneyEventType =
 	| 'user_clicked_todo'
 	| 'field_focus_placeholder_in_ndv'
-	| 'no_placeholder_values_left';
+	| 'no_placeholder_values_left'
+	| 'revert_version_from_builder';
 
 interface WorkflowBuilderJourneyEventProperties {
 	node_type?: string;
 	type?: string;
+	revert_user_message_id?: string;
+	revert_version_id?: string;
+	no_versions_reverted?: number;
 }
 
 interface WorkflowBuilderJourneyPayload extends ITelemetryTrackProperties {
@@ -115,6 +126,9 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 	const route = useRoute();
 	const locale = useI18n();
 	const telemetry = useTelemetry();
+	const uiStore = useUIStore();
+	const router = useRouter();
+	const workflowSaver = useWorkflowSaving({ router });
 
 	// Composables
 	const {
@@ -297,8 +311,12 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 	 * and ensures chat is open. Called before initiating API request to minimize
 	 * perceived latency.
 	 */
-	function prepareForStreaming(userMessage: string, messageId: string) {
-		const userMsg = createUserMessage(userMessage, messageId);
+	function prepareForStreaming(
+		userMessage: string,
+		messageId: string,
+		revertVersion?: { id: string; createdAt: string },
+	) {
+		const userMsg = createUserMessage(userMessage, messageId, revertVersion);
 		chatMessages.value = clearRatingLogic([...chatMessages.value, userMsg]);
 		addLoadingAssistantMessage(locale.baseText('aiAssistant.thinkingSteps.thinking'));
 		streaming.value = true;
@@ -379,15 +397,44 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 		telemetry.track('User submitted builder message', trackingPayload);
 	}
 
+	/**
+	 * Saves the workflow and returns the version info for message history.
+	 * For new workflows, creates the workflow first.
+	 * For existing workflows, only saves if there are unsaved changes.
+	 * Returns the version ID and timestamp after any save operation.
+	 */
+	async function saveWorkflowAndGetRevertVersion(): Promise<
+		{ id: string; createdAt: string } | undefined
+	> {
+		const isNewWorkflow = workflowsStore.isNewWorkflow;
+		const hasUnsavedChanges = uiStore.stateIsDirty;
+
+		// Save if it's a new workflow or has unsaved changes
+		if (isNewWorkflow || hasUnsavedChanges) {
+			await workflowSaver.saveCurrentWorkflow();
+		}
+
+		const versionId = workflowsStore.workflowVersionId;
+		if (!versionId) return undefined;
+
+		// Use workflow updatedAt as version timestamp
+		// might not be the same as "version.createdAt" but close enough
+		const updatedAt = workflowsStore.workflow.updatedAt;
+		return {
+			id: versionId,
+			createdAt: typeof updatedAt === 'number' ? new Date(updatedAt).toISOString() : updatedAt,
+		};
+	}
+
 	// Core API functions
 	/**
 	 * Sends a message to the AI builder service and handles the streaming response.
 	 * Prevents concurrent requests by checking streaming state.
+	 * Saves workflow first to get versionId for restore functionality.
 	 * Captures workflow state before sending for comparison in telemetry.
 	 * Creates a retry handler that preserves the original message context.
-	 * Note: This function is NOT async - streaming happens via callbacks.
 	 */
-	function sendChatMessage(options: {
+	async function sendChatMessage(options: {
 		text: string;
 		source?: 'chat' | 'canvas';
 		quickReplyType?: string;
@@ -400,6 +447,9 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 		if (streaming.value) {
 			return;
 		}
+
+		// @todo test error saving
+		const revertVersion = await saveWorkflowAndGetRevertVersion();
 
 		// Close NDV on new message
 		ndvStore.unsetActiveNodeName();
@@ -440,7 +490,7 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 
 		resetManualExecutionStats();
 
-		prepareForStreaming(text, userMessageId);
+		prepareForStreaming(text, userMessageId, revertVersion);
 
 		const executionResult = workflowsStore.workflowExecutionData?.data?.resultData;
 		const payload = createBuilderPayload(text, userMessageId, {
@@ -450,7 +500,7 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 			nodesForSchema: Object.keys(workflowsStore.nodesByName),
 		});
 
-		const retry = createRetryHandler(userMessageId, async () => sendChatMessage(options));
+		const retry = createRetryHandler(userMessageId, async () => await sendChatMessage(options));
 
 		// Abort previous streaming request if any
 		if (streamingAbortController.value) {
@@ -480,6 +530,7 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 				},
 				() => stopStreaming(),
 				(e) => handleServiceError(e, userMessageId, retry),
+				revertVersion?.id,
 				streamingAbortController.value?.signal,
 			);
 		} catch (e: unknown) {
@@ -488,10 +539,79 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 	}
 
 	/**
+	 * Extracts all revertVersionId values from an array of messages.
+	 * Only extracts from messages that have a string revertVersionId property.
+	 */
+	// @todo move these version utility functions out into util file or composable?
+	function extractRevertVersionIds(messages: ChatRequest.MessageResponse[]): string[] {
+		return messages
+			.filter(
+				(msg): msg is ChatRequest.TextMessage & { revertVersionId: string } =>
+					'revertVersionId' in msg && typeof msg.revertVersionId === 'string',
+			)
+			.map((msg) => msg.revertVersionId);
+	}
+
+	/**
+	 * Fetches which version IDs still exist in workflow history.
+	 * Returns a Map of versionId -> createdAt for existing versions.
+	 * Returns an empty map if the fetch fails (all versions will be treated as non-existent).
+	 */
+	// @todo move these version utility functions out into util file or composable?
+	async function fetchExistingVersionIds(
+		workflowId: string,
+		versionIds: string[],
+	): Promise<Map<string, string>> {
+		if (versionIds.length === 0) {
+			return new Map();
+		}
+
+		try {
+			const versionsResponse = await getWorkflowVersionsByIds(
+				rootStore.restApiContext,
+				workflowId,
+				versionIds,
+			);
+			return new Map(versionsResponse.versions.map((v) => [v.versionId, v.createdAt]));
+		} catch {
+			// Continue without enriching - all revertVersionIds will be removed
+			return new Map();
+		}
+	}
+
+	/**
+	 * Enriches messages with revertVersion object containing both id and createdAt.
+	 * If version doesn't exist in the map, removes revertVersionId from the message.
+	 */
+	// @todo move these version utility functions out into util file or composable?
+	function enrichMessagesWithRevertVersion(
+		messages: ChatRequest.MessageResponse[],
+		versionMap: Map<string, string>,
+	): ChatRequest.MessageResponse[] {
+		return messages.map((msg) => {
+			if ('revertVersionId' in msg && typeof msg.revertVersionId === 'string') {
+				const createdAt = versionMap.get(msg.revertVersionId);
+				if (createdAt) {
+					// Transform revertVersionId into revertVersion object
+					return {
+						...msg,
+						revertVersion: { id: msg.revertVersionId, createdAt },
+					};
+				}
+				// Version doesn't exist, remove revertVersionId
+				const { revertVersionId: _, ...rest } = msg;
+				return rest as ChatRequest.MessageResponse;
+			}
+			return msg;
+		});
+	}
+
+	/**
 	 * Loads the most recent chat session for the current workflow.
 	 * Only loads if a workflow ID exists (not for new unsaved workflows).
 	 * Replaces current chat messages entirely - does NOT merge with existing messages.
 	 * Sessions are ordered by recency, so sessions[0] is always the latest.
+	 * Filters out messages with revertVersionId pointing to non-existent versions.
 	 * Silently fails and returns empty array on error to prevent UI disruption.
 	 */
 	async function loadSessions() {
@@ -508,13 +628,19 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 			if (sessions.length > 0) {
 				const latestSession = sessions[0];
 
-				// Clear existing messages
-				chatMessages.value = clearMessages();
+				// Extract version IDs and check which still exist
+				const versionIds = extractRevertVersionIds(latestSession.messages);
+				const versionMap = await fetchExistingVersionIds(workflowId, versionIds);
 
-				// Convert and add messages from the session
-				const convertedMessages = latestSession.messages
+				// Enrich messages with revertVersion objects and convert to UI messages
+				const enrichedMessages = enrichMessagesWithRevertVersion(
+					latestSession.messages,
+					versionMap,
+				);
+				const convertedMessages = enrichedMessages
 					.map((msg) => {
-						const id = generateMessageId();
+						// Use messageId from backend if available, otherwise generate new one
+						const id = 'id' in msg && typeof msg.id === 'string' ? msg.id : generateMessageId();
 						return mapAssistantMessageToUI(msg, id);
 					})
 					// Do not include wf updated messages from session
@@ -596,6 +722,11 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 		});
 	}
 
+	function clearExistingWorkflow() {
+		workflowState.removeAllConnections({ setStateDirty: false });
+		workflowState.removeAllNodes({ setStateDirty: false, removePinData: true });
+	}
+
 	function applyWorkflowUpdate(workflowJson: string) {
 		let workflowData: WorkflowDataUpdate;
 		try {
@@ -612,9 +743,7 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 		// Capture current state before clearing
 		const { nodePositions, existingNodeIds, pinnedDataByNodeName } = captureCurrentWorkflowState();
 
-		// Clear existing workflow
-		workflowState.removeAllConnections({ setStateDirty: false });
-		workflowState.removeAllNodes({ setStateDirty: false, removePinData: true });
+		clearExistingWorkflow();
 
 		// For the initial generation, we want to apply auto-generated workflow name
 		// but only if the workflow has default name
@@ -776,6 +905,63 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 		{ deep: true },
 	);
 
+	// Version management for workflow history
+	const workflowHistoryStore = useWorkflowHistoryStore();
+
+	/**
+	 * Restores the workflow to a previous version and truncates chat messages.
+	 * Finds the user message with the matching messageId and removes it
+	 * along with all messages after it.
+	 *
+	 * @param versionId - The workflow version ID to restore to
+	 * @param messageId - The message ID to truncate from
+	 */
+	async function restoreToVersion(versionId: string, messageId: string): Promise<IWorkflowDb> {
+		const workflowId = workflowsStore.workflowId;
+
+		// Save current workflow if there are unsaved changes before restoring
+		if (uiStore.stateIsDirty) {
+			await workflowSaver.saveCurrentWorkflow();
+		}
+
+		// 1. Restore the workflow using existing workflow history store
+		const updatedWorkflow = await workflowHistoryStore.restoreWorkflow(
+			workflowId,
+			versionId,
+			false,
+		);
+		// @todo is there a better way? cannot set all workflow because nodes/connections important seems to break
+		// version id is important to update, because otherwise the next time user saves,
+		// "overwrite" prevention modal shows, because the version id on the FE would be out of sync with latest on the backend
+		workflowState.setWorkflowProperty('versionId', updatedWorkflow.versionId);
+		workflowState.setWorkflowProperty('updatedAt', updatedWorkflow.updatedAt);
+
+		// 2. Truncate messages in backend session (removes message with messageId and all after)
+		await truncateBuilderMessages(rootStore.restApiContext, workflowId, messageId);
+
+		// 3. Truncate local chat messages - find user message with matching messageId
+		// and remove it along with all messages after it
+		const msgIndex = chatMessages.value.findIndex((msg) => msg.id === messageId);
+		const messagesBeingReverted =
+			msgIndex !== -1
+				? chatMessages.value
+						.slice(msgIndex)
+						.filter((msg) => 'revertVersion' in msg && msg.revertVersion).length
+				: 0;
+		if (msgIndex !== -1) {
+			chatMessages.value = chatMessages.value.slice(0, msgIndex);
+		}
+
+		// 4. Track telemetry event for version restore
+		trackWorkflowBuilderJourney('revert_version_from_builder', {
+			revert_user_message_id: messageId,
+			revert_version_id: versionId,
+			no_versions_reverted: messagesBeingReverted,
+		});
+
+		return updatedWorkflow;
+	}
+
 	// Public API
 	return {
 		// State
@@ -812,5 +998,8 @@ export const useBuilderStore = defineStore(STORES.BUILDER, () => {
 		resetAiBuilderMadeEdits,
 		incrementManualExecutionStats,
 		resetManualExecutionStats,
+		// Version management
+		restoreToVersion,
+		clearExistingWorkflow,
 	};
 });
