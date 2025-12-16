@@ -96,7 +96,12 @@ export class WorkflowsController {
 
 	@Post('/')
 	async create(req: WorkflowRequest.Create) {
-		delete req.body.id; // delete if sent
+		if (req.body.id) {
+			const workflowExists = await this.workflowRepository.existsBy({ id: req.body.id });
+			if (workflowExists) {
+				throw new BadRequestError(`Workflow with id ${req.body.id} exists already.`);
+			}
+		}
 		// @ts-expect-error: We shouldn't accept this because it can
 		// mess with relations of other workflows
 		delete req.body.shared;
