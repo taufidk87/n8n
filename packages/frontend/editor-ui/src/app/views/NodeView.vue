@@ -174,7 +174,12 @@ const externalHooks = useExternalHooks();
 const toast = useToast();
 const message = useMessage();
 const documentTitle = useDocumentTitle();
-const workflowSaving = useWorkflowSaving({ router });
+const workflowSaving = useWorkflowSaving({
+	router,
+	onSaved: (isFirstSave) => {
+		canvasEventBus.emit('saved:workflow', { isFirstSave });
+	},
+});
 const nodeHelpers = useNodeHelpers();
 const clipboard = useClipboard({ onPaste: onClipboardPaste });
 
@@ -1892,6 +1897,15 @@ watch(
 				name: route.name,
 				params: { name: workflowId.value, nodeId },
 			});
+		}
+	},
+);
+
+watch(
+	() => uiStore.stateIsDirty,
+	(isDirty) => {
+		if (isDirty) {
+			void workflowSaving.autoSaveWorkflow();
 		}
 	},
 );

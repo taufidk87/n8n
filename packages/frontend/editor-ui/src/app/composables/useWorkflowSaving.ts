@@ -27,12 +27,18 @@ import { useTemplatesStore } from '@/features/workflows/templates/templates.stor
 import { useFocusPanelStore } from '@/app/stores/focusPanel.store';
 import { injectWorkflowState, type WorkflowState } from '@/app/composables/useWorkflowState';
 import { getResourcePermissions } from '@n8n/permissions';
+import { useDebounceFn } from '@vueuse/core';
 import { useBuilderStore } from '@/features/ai/assistant/builder.store';
 
 export function useWorkflowSaving({
 	router,
 	workflowState: providedWorkflowState,
-}: { router: ReturnType<typeof useRouter>; workflowState?: WorkflowState }) {
+	onSaved,
+}: {
+	router: ReturnType<typeof useRouter>;
+	workflowState?: WorkflowState;
+	onSaved?: (isFirstSave: boolean) => void;
+}) {
 	const uiStore = useUIStore();
 	const npsSurveyStore = useNpsSurveyStore();
 	const message = useMessage();
@@ -144,10 +150,14 @@ export function useWorkflowSaving({
 		const uiContext = getQueryParam(router.currentRoute.value.query, 'uiContext');
 
 		if (!currentWorkflow || ['new', PLACEHOLDER_EMPTY_WORKFLOW_ID].includes(currentWorkflow)) {
-			return !!(await saveAsNewWorkflow(
+			const workflowId = await saveAsNewWorkflow(
 				{ name, tags, parentFolderId, uiContext, autosaved },
 				redirect,
-			));
+			);
+			if (workflowId) {
+				onSaved?.(true); // First save of new workflow
+			}
+			return !!workflowId;
 		}
 
 		// Workflow exists already so update it
@@ -205,6 +215,7 @@ export function useWorkflowSaving({
 			// Reset AI Builder edits flag only after successful save
 			builderStore.resetAiBuilderMadeEdits();
 
+			onSaved?.(false); // Update of existing workflow
 			return true;
 		} catch (error) {
 			console.error(error);
@@ -414,9 +425,21 @@ export function useWorkflowSaving({
 		}
 	}
 
+	const autoSaveWorkflow = useDebounceFn(
+		async () => {
+			const saved = await saveCurrentWorkflow({}, true, false, true);
+			if (saved) {
+				console.log('[AutoSave] ✅ Workflow saved successfully');
+			}
+		},
+		1500,
+		{ maxWait: 5000 },
+	);
+
 	return {
 		promptSaveUnsavedWorkflowChanges,
 		saveCurrentWorkflow,
 		saveAsNewWorkflow,
+		autoSaveWorkflow,
 	};
 }
