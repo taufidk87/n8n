@@ -8,6 +8,53 @@ export const placeholder: string = `
 
 `.trimStart();
 
+const DEFAULT_VALUE_TEXT_BASE = {
+	displayName: 'Default Value',
+	name: 'defaultValue',
+	description: 'Default value that will be pre-filled in the form field',
+	type: 'string',
+	default: '',
+} as const;
+
+const TEXT_FIELD_TYPES = ['text', 'number', 'email', 'textarea'] as const;
+
+const DEFAULT_VALUE_DATE_BASE = {
+	displayName: 'Default Value',
+	name: 'defaultValue',
+	description: 'Default date value that will be pre-filled in the form field (format: YYYY-MM-DD)',
+	type: 'dateTime',
+	typeOptions: {
+		dateOnly: true,
+	},
+	default: '',
+} as const;
+
+const DEFAULT_VALUE_SELECT_BASE = {
+	displayName: 'Default Value',
+	name: 'defaultValue',
+	description: 'Default value that will be pre-selected. Must match one of the option labels.',
+	type: 'string',
+	default: '',
+} as const;
+
+const DEFAULT_VALUE_CHECKBOX_BASE = {
+	displayName: 'Default Value',
+	name: 'defaultValue',
+	description:
+		'Default value(s) that will be pre-selected. Must match one or multiple of the option labels. Separate multiple pre-selected options with a comma.',
+	type: 'string',
+	default: '',
+} as const;
+
+const REQUIRED_FIELD_BASE = {
+	displayName: 'Required Field',
+	name: 'requiredField',
+	type: 'boolean',
+	default: false,
+	description:
+		'Whether to require the user to enter a value for this field before submitting the form',
+} as const;
+
 export const webhookPath: INodeProperties = {
 	displayName: 'Form Path',
 	name: 'path',
@@ -70,6 +117,7 @@ export const formFields: INodeProperties = {
 						},
 						show: {
 							'@version': [{ _cnd: { gte: 2.4 } }],
+							'@feature': [{ _cnd: { not: 'useAdditionalAttributes' } }],
 						},
 					},
 				},
@@ -206,56 +254,96 @@ export const formFields: INodeProperties = {
 					},
 				},
 				{
-					displayName: 'Default Value',
-					name: 'defaultValue',
-					description: 'Default value that will be pre-filled in the form field',
+					displayName: 'Custom Field Name',
+					name: 'fieldName',
+					description:
+						'The name of the field, used in input attributes and referenced by the workflow',
 					type: 'string',
 					default: '',
 					displayOptions: {
+						hide: {
+							fieldType: ['html'],
+						},
 						show: {
-							fieldType: ['text', 'number', 'email', 'textarea'],
+							'@feature': ['useAdditionalAttributes'],
+							additionalAttributes: ['fieldName'],
+						},
+					},
+				},
+
+				{
+					...DEFAULT_VALUE_TEXT_BASE,
+					displayOptions: {
+						show: {
+							fieldType: [...TEXT_FIELD_TYPES],
+							'@feature': ['useAdditionalAttributes'],
+							additionalAttributes: ['defaultValue'],
 						},
 					},
 				},
 				{
-					displayName: 'Default Value',
-					name: 'defaultValue',
-					description:
-						'Default date value that will be pre-filled in the form field (format: YYYY-MM-DD)',
-					type: 'dateTime',
-					typeOptions: {
-						dateOnly: true,
+					...DEFAULT_VALUE_TEXT_BASE,
+					displayOptions: {
+						show: {
+							fieldType: [...TEXT_FIELD_TYPES],
+							'@feature': [{ _cnd: { not: 'useAdditionalAttributes' } }],
+						},
 					},
-					default: '',
+				},
+				{
+					...DEFAULT_VALUE_DATE_BASE,
 					displayOptions: {
 						show: {
 							fieldType: ['date'],
+							'@feature': ['useAdditionalAttributes'],
+							additionalAttributes: ['defaultValue'],
 						},
 					},
 				},
 				{
-					displayName: 'Default Value',
-					name: 'defaultValue',
-					description:
-						'Default value that will be pre-selected. Must match one of the option labels.',
-					type: 'string',
-					default: '',
+					...DEFAULT_VALUE_DATE_BASE,
+					displayOptions: {
+						show: {
+							fieldType: ['date'],
+							'@feature': [{ _cnd: { not: 'useAdditionalAttributes' } }],
+						},
+					},
+				},
+				{
+					...DEFAULT_VALUE_SELECT_BASE,
 					displayOptions: {
 						show: {
 							fieldType: ['dropdown', 'radio'],
+							'@feature': ['useAdditionalAttributes'],
+							additionalAttributes: ['defaultValue'],
 						},
 					},
 				},
 				{
-					displayName: 'Default Value',
-					name: 'defaultValue',
-					description:
-						'Default value(s) that will be pre-selected. Must match one or multiple of the option labels. Separate multiple pre-selected options with a comma.',
-					type: 'string',
-					default: '',
+					...DEFAULT_VALUE_SELECT_BASE,
+					displayOptions: {
+						show: {
+							fieldType: ['dropdown', 'radio'],
+							'@feature': [{ _cnd: { not: 'useAdditionalAttributes' } }],
+						},
+					},
+				},
+				{
+					...DEFAULT_VALUE_CHECKBOX_BASE,
 					displayOptions: {
 						show: {
 							fieldType: ['checkbox'],
+							'@feature': ['useAdditionalAttributes'],
+							additionalAttributes: ['defaultValue'],
+						},
+					},
+				},
+				{
+					...DEFAULT_VALUE_CHECKBOX_BASE,
+					displayOptions: {
+						show: {
+							fieldType: ['checkbox'],
+							'@feature': [{ _cnd: { not: 'useAdditionalAttributes' } }],
 						},
 					},
 				},
@@ -524,17 +612,61 @@ export const formFields: INodeProperties = {
 					},
 				},
 				{
-					displayName: 'Required Field',
-					name: 'requiredField',
-					type: 'boolean',
-					default: false,
-					description:
-						'Whether to require the user to enter a value for this field before submitting the form',
+					...REQUIRED_FIELD_BASE,
 					displayOptions: {
 						hide: {
 							fieldType: ['html', 'hiddenField'],
 						},
+						show: {
+							'@feature': ['useAdditionalAttributes'],
+							additionalAttributes: ['requiredField'],
+						},
 					},
+				},
+				{
+					...REQUIRED_FIELD_BASE,
+					displayOptions: {
+						hide: {
+							fieldType: ['html', 'hiddenField'],
+						},
+						show: {
+							'@feature': [{ _cnd: { not: 'useAdditionalAttributes' } }],
+						},
+					},
+				},
+				{
+					displayName: 'Attributes',
+					name: 'additionalAttributes',
+					type: 'multiOptions',
+					typeOptions: {
+						hideSelectedTags: true,
+					},
+					default: [],
+					placeholder: 'Add Attribute',
+					description: 'Choose which optional attributes to configure for this field',
+					hideLabel: true,
+					displayOptions: {
+						hide: {
+							fieldType: ['html', 'hiddenField'],
+						},
+						show: {
+							'@feature': ['useAdditionalAttributes'],
+						},
+					},
+					options: [
+						{
+							name: 'Custom Field Name',
+							value: 'fieldName',
+						},
+						{
+							name: 'Default Value',
+							value: 'defaultValue',
+						},
+						{
+							name: 'Required Field',
+							value: 'requiredField',
+						},
+					],
 				},
 			],
 		},

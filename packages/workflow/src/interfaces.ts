@@ -1465,6 +1465,7 @@ export interface INodePropertyTypeOptions {
 	minValue?: number; // Supported by: number
 	multipleValues?: boolean; // Supported by: <All>
 	multipleValueButtonText?: string; // Supported when "multipleValues" set to true
+	hideSelectedTags?: boolean; // Supported by: multiOptions - hides selected tags in dropdown button
 	numberPrecision?: number; // Supported by: number
 	password?: boolean; // Supported by: string
 	rows?: number; // Supported by: string
@@ -1612,6 +1613,8 @@ export interface INodeProperties {
 	allowArbitraryValues?: boolean;
 	// This field indicates that the field is a resolvable field that should be resolved in dynamic credential setup
 	resolvableField?: boolean;
+	// Hides the label above the parameter input field in the UI
+	hideLabel?: boolean;
 }
 
 export interface INodePropertyModeTypeOptions {
