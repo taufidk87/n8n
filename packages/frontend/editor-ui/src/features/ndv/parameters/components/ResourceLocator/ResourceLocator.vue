@@ -486,7 +486,7 @@ watch(currentMode, (mode) => {
 	}
 });
 
-watch([currentQueryLoading, resourceDropdownVisible], (isLoading, isDropdownVisible) => {
+watch([currentQueryLoading, resourceDropdownVisible], ([isLoading, isDropdownVisible]) => {
 	if (!slowLoadNoticeMessage.value) return;
 
 	if (isLoading && isDropdownVisible) {
@@ -1144,10 +1144,9 @@ function removeOverride() {
 									@mousedown="onInputMouseDown"
 								>
 									<template v-if="isListMode" #suffix>
-										<i
+										<N8nIcon
+											icon="chevron-down"
 											:class="{
-												['el-input__icon']: true,
-												['el-icon-arrow-down']: true,
 												[$style.selectIcon]: true,
 												[$style.isReverse]: resourceDropdownVisible,
 											}"
