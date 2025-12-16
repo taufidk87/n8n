@@ -319,6 +319,16 @@ export async function createN8NStack(config: N8NConfig = {}): Promise<N8NStack> 
 		log('Polling load balancer for readiness...');
 		await pollContainerHttpEndpoint(loadBalancerContainer, '/healthz/readiness');
 		log('Load balancer is ready');
+
+		// Add stabilization delay for multi-instance setups to allow network/containers to settle
+		// This helps prevent ERR_NETWORK_CHANGED errors when containers are still stabilizing
+		const totalInstances = mainCount + (queueConfig?.workers ?? 0);
+		const stabilizationDelayMs = totalInstances * 2000;
+		log(
+			`Waiting ${stabilizationDelayMs}ms for network stabilization (${totalInstances} instances)...`,
+		);
+		await new Promise((resolve) => setTimeout(resolve, stabilizationDelayMs));
+		log('Stabilization delay complete');
 	} else {
 		const assignedPort = await getPort();
 		baseUrl = `http://localhost:${assignedPort}`;
