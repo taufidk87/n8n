@@ -94,12 +94,20 @@ export function getRunData(
 
 /**
  * Loads workflow data for sub-workflow execution.
- * Uses the active version when available.
+ *
+ * When `useDraftVersion` is true (manual/chat executions):
+ * - Always uses the draft version (nodes/connections from WorkflowEntity)
+ * - This allows iterating on sub-workflows without requiring them to be published
+ *
+ * When `useDraftVersion` is false (production executions):
+ * - Requires the workflow to have an active (published) version
+ * - Uses nodes/connections from the activeVersion in WorkflowHistory
  */
 export async function getWorkflowData(
 	workflowInfo: IExecuteWorkflowInfo,
 	parentWorkflowId: string,
 	parentWorkflowSettings?: IWorkflowSettings,
+	options?: { useDraftVersion?: boolean },
 ): Promise<IWorkflowBase> {
 	if (workflowInfo.id === undefined && workflowInfo.code === undefined) {
 		throw new UnexpectedError(
@@ -125,16 +133,23 @@ export async function getWorkflowData(
 			});
 		}
 
-		if (!workflowFromDb.activeVersion) {
+		if (options?.useDraftVersion) {
+			// For manual/chat executions: use draft version (nodes/connections from entity)
+			// This allows iterating on sub-workflows without publishing
+			workflowData = workflowFromDb;
+		} else if (workflowFromDb.activeVersion) {
+			// For production executions: use published version
+			workflowData = {
+				...workflowFromDb,
+				nodes: workflowFromDb.activeVersion.nodes,
+				connections: workflowFromDb.activeVersion.connections,
+			};
+		} else {
+			// No active version and drafts not allowed
 			throw new UnexpectedError('Workflow is not active and cannot be executed.', {
 				extra: { workflowId: workflowInfo.id },
 			});
 		}
-
-		workflowFromDb.nodes = workflowFromDb.activeVersion.nodes;
-		workflowFromDb.connections = workflowFromDb.activeVersion.connections;
-
-		workflowData = workflowFromDb;
 	} else {
 		workflowData = workflowInfo.code ?? null;
 		if (workflowData) {
@@ -158,9 +173,12 @@ export async function executeWorkflow(
 ): Promise<ExecuteWorkflowData> {
 	const activeExecutions = Container.get(ActiveExecutions);
 
+	const useDraftVersion = additionalData.useDraftSubWorkflows ?? false;
 	const workflowData =
 		options.loadedWorkflowData ??
-		(await getWorkflowData(workflowInfo, options.parentWorkflowId, options.parentWorkflowSettings));
+		(await getWorkflowData(workflowInfo, options.parentWorkflowId, options.parentWorkflowSettings, {
+			useDraftVersion,
+		}));
 
 	const runData =
 		options.loadedRunData ?? getRunData(workflowData, options.inputData, options.parentExecution);
@@ -250,6 +268,8 @@ async function startExecution(
 		}
 		// Propagate streaming state to subworkflows
 		additionalDataIntegrated.streamingEnabled = additionalData.streamingEnabled;
+		// Propagate draft sub-workflow setting to nested sub-workflows
+		additionalDataIntegrated.useDraftSubWorkflows = additionalData.useDraftSubWorkflows;
 
 		let subworkflowTimeout = additionalData.executionTimeoutTimestamp;
 		if (workflowSettings?.executionTimeout !== undefined && workflowSettings.executionTimeout > 0) {

@@ -2769,6 +2769,12 @@ export interface IWorkflowExecuteAdditionalData {
 		executeData?: IExecuteData,
 	): Promise<Result<T, E>>;
 	getRunnerStatus?(taskType: string): { available: true } | { available: false; reason?: string };
+	/**
+	 * When true, sub-workflow executions use draft (unpublished) workflow versions.
+	 * This is enabled for manual and chat execution modes to allow iterating
+	 * on sub-workflows without requiring them to be published first.
+	 */
+	useDraftSubWorkflows?: boolean;
 }
 
 export type WorkflowActivateMode =

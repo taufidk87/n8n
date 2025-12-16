@@ -341,7 +341,7 @@ const onAddResourceClicked = async () => {
 			:width="width"
 			:event-bus="eventBus"
 			:model-value="modelValue"
-			:disable-inactive-items="true"
+			:disable-inactive-items="false"
 			@update:model-value="onListItemSelected"
 			@filter="onSearchFilter"
 			@load-more="populateNextWorkflowsPage"
@@ -360,12 +360,7 @@ const onAddResourceClicked = async () => {
 					:content="i18n.baseText('resourceLocator.workflow.inactive.tooltip')"
 					placement="top"
 				>
-					<span
-						:class="[
-							$style.inactiveBadge,
-							!item.isArchived ? $style.inactiveBadgeAlone : $style.inactiveBadgeWithArchived,
-						]"
-					>
+					<span :class="$style.inactiveBadge">
 						<N8nIcon icon="triangle-alert" size="small" data-test-id="workflow-inactive-icon" />
 					</span>
 				</N8nTooltip>
@@ -493,13 +488,5 @@ const onAddResourceClicked = async () => {
 	display: inline-flex;
 	align-items: center;
 	color: var(--color--warning);
-}
-
-.inactiveBadgeAlone {
-	margin-left: auto;
-}
-
-.inactiveBadgeWithArchived {
-	margin-left: var(--spacing--3xs);
 }
 </style>

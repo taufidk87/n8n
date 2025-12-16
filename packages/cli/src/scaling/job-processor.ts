@@ -127,6 +127,8 @@ export class JobProcessor {
 			workflowSettings: execution.workflowData.settings,
 		});
 		additionalData.streamingEnabled = job.data.streamingEnabled;
+		// Use draft sub-workflows for manual/chat executions
+		additionalData.useDraftSubWorkflows = ['manual', 'chat'].includes(execution.mode);
 
 		const { pushRef } = job.data;
 
